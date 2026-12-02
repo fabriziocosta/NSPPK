@@ -1,5 +1,10 @@
 # Changelog
 
+## [3.7.0] - 2026-12-02
+
+- Added automatic KNN neighbor-count selection to graph-, node-, and edge-level predictors. The default `k="auto"` evaluates k=30 down to 1 using one ordered-neighbor query on a 20% validation split, then refits the selected model on all training rows.
+- Exposed the selected neighbor count and validation scores on fitted estimators, documented fixed-k overrides, and refreshed the classifier benchmark guidance.
+
 ## [3.6.0] - 2026-12-02
 
 - Added the optional `estimator="rf_cuda"` shortcut for cuML random forests across graph-, node-, and edge-level classifiers and regressors, including tuning support, automatic dense feature conversion, and preservation of non-numeric class labels.

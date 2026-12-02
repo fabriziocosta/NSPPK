@@ -24,6 +24,7 @@ from sklearn.cluster import KMeans
 from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier, RandomForestRegressor
 from sklearn.decomposition import TruncatedSVD
 from sklearn.linear_model import Ridge, SGDClassifier, SGDRegressor
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 from sklearn.model_selection import train_test_split
 import multiprocessing_on_dill as mp
 
@@ -48,7 +49,7 @@ from hash import (
 )
 from graph_io import ensure_graph_labels
 
-__version__ = "3.6.0"
+__version__ = "3.7.0"
 _PROGRESS_BATCH_SIZE = 64
 
 _make_rng = _graph_io._make_rng
@@ -2758,7 +2759,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
 
     def __init__(
         self,
-        estimator="linear",
+        estimator="knn",
         estimator_params=None,
         radius=1,
         distance=3,
@@ -2780,6 +2781,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
         simplex_feature_order=2,
         simplex_feature_max_order=None,
         parameters=None,
+        k="auto",
     ):
         simplex_feature_order = _resolve_simplex_feature_order(
             simplex_feature_order, simplex_feature_max_order
@@ -2805,6 +2807,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
         self.use_simplex_features = use_simplex_features
         self.simplex_feature_order = simplex_feature_order
         self.parameters = parameters
+        self.k = k
 
     def _make_estimator(self):
         estimator = self.estimator
@@ -2826,6 +2829,12 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
                     if self._task == "classifier"
                     else Ridge()
                 )
+            elif shortcut == "knn":
+                model = (
+                    KNeighborsClassifier(n_neighbors=30, n_jobs=-1)
+                    if self._task == "classifier"
+                    else KNeighborsRegressor(n_neighbors=30, n_jobs=-1)
+                )
             elif shortcut == "rf":
                 model = (
                     RandomForestClassifier(random_state=0)
@@ -2838,7 +2847,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
                 model = SGDRegressor(random_state=0)
             else:
                 raise ValueError(
-                    "estimator must be 'linear', 'rf', 'rf_cuda', 'sgd' for regression, or a "
+                    "estimator must be 'knn', 'linear', 'rf', 'rf_cuda', 'sgd' for regression, or a "
                     "scikit-learn estimator; "
                     f"got {estimator!r}."
                 )
@@ -2874,6 +2883,127 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
             expected = "classifier" if self._task == "classifier" else "regressor"
             raise TypeError(f"estimator must be a scikit-learn {expected}.")
         return model
+
+    def _fit_estimator(self, model, features, targets, **fit_params):
+        """Select KNN's neighbor count on a held-out training subset and refit."""
+        if not isinstance(model, (KNeighborsClassifier, KNeighborsRegressor)):
+            model.fit(features, targets, **fit_params)
+            return model
+
+        n_samples = int(features.shape[0])
+        if n_samples == 0:
+            raise ValueError("KNN requires at least one training row.")
+
+        explicit_estimator_k = None
+        if isinstance(self.estimator_params, dict):
+            explicit_estimator_k = self.estimator_params.get("n_neighbors")
+        if self.k == "auto" and explicit_estimator_k is not None:
+            if (
+                isinstance(explicit_estimator_k, (bool, np.bool_))
+                or not isinstance(explicit_estimator_k, (Integral, np.integer))
+                or int(explicit_estimator_k) < 1
+            ):
+                raise ValueError("estimator_params['n_neighbors'] must be a positive integer.")
+            selected_k = explicit_estimator_k
+            validation_scores = None
+        elif self.k == "auto":
+            selected_k, validation_scores = self._select_knn_k(
+                model, features, targets
+            )
+        else:
+            if isinstance(self.k, (bool, np.bool_)) or not isinstance(
+                self.k, (Integral, np.integer)
+            ) or int(self.k) < 1:
+                raise ValueError("k must be 'auto' or a positive integer.")
+            selected_k = int(self.k)
+            validation_scores = None
+
+        selected_k = min(int(selected_k), n_samples)
+        model.set_params(n_neighbors=selected_k)
+        model.fit(features, targets, **fit_params)
+        self.selected_k_ = selected_k
+        self.k_validation_scores_ = validation_scores
+        return model
+
+    def _select_knn_k(self, model, features, targets):
+        """Choose k using one ordered-neighbor query on a 20% validation split."""
+        n_samples = int(features.shape[0])
+        if n_samples < 2:
+            return 1, {1: np.nan}
+
+        indices = np.arange(n_samples)
+        stratify = targets if self._task == "classifier" else None
+        try:
+            fit_indices, validation_indices = train_test_split(
+                indices,
+                test_size=0.2,
+                random_state=0,
+                stratify=stratify,
+            )
+        except ValueError:
+            # Tiny or highly imbalanced class sets may not support stratification.
+            fit_indices, validation_indices = train_test_split(
+                indices,
+                test_size=0.2,
+                random_state=0,
+            )
+
+        max_k = min(30, len(fit_indices))
+        if max_k < 1:
+            return 1, {1: np.nan}
+
+        fit_targets = np.asarray(targets)[fit_indices]
+        validation_targets = np.asarray(targets)[validation_indices]
+        model.set_params(n_neighbors=max_k)
+        model.fit(features[fit_indices], fit_targets)
+        distances, neighbor_indices = model.kneighbors(
+            features[validation_indices], return_distance=True
+        )
+        neighbor_targets = fit_targets[neighbor_indices]
+
+        if model.weights == "uniform":
+            neighbor_weights = np.ones_like(distances, dtype=float)
+        elif model.weights == "distance":
+            zero_distances = distances == 0
+            neighbor_weights = np.divide(
+                1.0,
+                distances,
+                out=np.zeros_like(distances, dtype=float),
+                where=~zero_distances,
+            )
+            rows_with_zero = zero_distances.any(axis=1)
+            neighbor_weights[rows_with_zero] = zero_distances[rows_with_zero]
+        else:
+            neighbor_weights = np.asarray(model.weights(distances), dtype=float)
+
+        classes = model.classes_ if self._task == "classifier" else None
+        validation_scores = {}
+        for candidate_k in range(max_k, 0, -1):
+            current_weights = neighbor_weights[:, :candidate_k]
+            if self._task == "classifier":
+                class_votes = np.column_stack([
+                    np.sum(
+                        current_weights * (neighbor_targets[:, :candidate_k] == label),
+                        axis=1,
+                    )
+                    for label in classes
+                ])
+                predictions = classes[np.argmax(class_votes, axis=1)]
+                score = float(np.mean(predictions == validation_targets))
+            else:
+                weighted_targets = current_weights * neighbor_targets[:, :candidate_k]
+                predictions = weighted_targets.sum(axis=1) / current_weights.sum(axis=1)
+                target_mean = float(np.mean(validation_targets))
+                total_variance = float(np.sum((validation_targets - target_mean) ** 2))
+                residual = float(np.sum((validation_targets - predictions) ** 2))
+                if len(validation_targets) < 2 or total_variance == 0.0:
+                    score = 1.0 if residual == 0.0 else 0.0
+                else:
+                    score = 1.0 - residual / total_variance
+            validation_scores[candidate_k] = score
+
+        selected_k = max(validation_scores, key=validation_scores.get)
+        return selected_k, validation_scores
 
     def _supports_partial_fit(self):
         """Whether the configured predictor has a scikit-learn partial_fit method."""
@@ -2927,7 +3057,9 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
                 progress.update(1)
             features = _transform_graphs_with_progress(encoder, graphs, progress)
             model = self._make_estimator()
-            model.fit(self._prepare_estimator_features(features), y, **fit_params)
+            self._fit_estimator(
+                model, self._prepare_estimator_features(features), y, **fit_params
+            )
             if progress is not None:
                 progress.update(1)
 
@@ -3206,8 +3338,10 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
 class NSPPKClassifier(ClassifierMixin, _NSPPKPredictor):
     """Classify graph inputs using NSPPK features and a scikit-learn estimator.
 
-    ``estimator`` defaults to ``"linear"``, a speed-first, one-pass
-    ``SGDClassifier`` with logistic loss. Use ``"rf"`` for a
+    ``estimator`` defaults to ``"knn"``, a parallel scikit-learn
+    ``KNeighborsClassifier`` whose ``k`` is selected by validation from 30 down
+    to 1. Use an integer ``k`` to set it directly. Use ``"linear"`` for a
+    speed-first, one-pass ``SGDClassifier`` with logistic loss, or ``"rf"`` for a
     ``RandomForestClassifier`` or pass a scikit-learn classifier instance.
     Pass estimator constructor overrides with ``estimator_params``.
     """
@@ -3218,7 +3352,8 @@ class NSPPKClassifier(ClassifierMixin, _NSPPKPredictor):
 class NSPPKRegressor(RegressorMixin, _NSPPKPredictor):
     """Regress graph targets using NSPPK features and a scikit-learn estimator.
 
-    ``estimator`` may be ``"linear"`` (Ridge), ``"rf"``
+    ``estimator`` defaults to ``"knn"`` (``KNeighborsRegressor`` with ``k``
+    selected by validation from 30 down to 1); it may also be ``"linear"`` (Ridge), ``"rf"``
     (RandomForestRegressor), ``"sgd"`` (SGDRegressor), or a scikit-learn
     regressor instance. Ridge and random forests do not support
     ``partial_fit``; SGDRegressor and compatible custom estimators do. Pass
@@ -3654,6 +3789,14 @@ class _EntityNSPPKPredictor(BaseEstimator):
     def _make_estimator(self):
         return _NSPPKPredictor._make_estimator(self)
 
+    def _fit_estimator(self, model, features, targets, **fit_params):
+        return _NSPPKPredictor._fit_estimator(
+            self, model, features, targets, **fit_params
+        )
+
+    def _select_knn_k(self, model, features, targets):
+        return _NSPPKPredictor._select_knn_k(self, model, features, targets)
+
     def _supports_partial_fit(self):
         return _NSPPKPredictor._supports_partial_fit(self)
 
@@ -3816,7 +3959,12 @@ class _EntityNSPPKPredictor(BaseEstimator):
                 raise ValueError(f"X contains no {self._entity_name} feature rows.")
             self._validate_targets(targets)
             model = self._make_estimator()
-            model.fit(self._prepare_estimator_features(features), targets, **fit_params)
+            self._fit_estimator(
+                model,
+                self._prepare_estimator_features(features),
+                targets,
+                **fit_params,
+            )
             if progress is not None:
                 progress.update(1)
         self.encoder_ = encoder
@@ -4067,7 +4215,7 @@ class _NodeNSPPKPredictor(_EntityNSPPKPredictor):
 
     def __init__(
         self,
-        estimator="rf",
+        estimator="knn",
         estimator_params=None,
         radius=1,
         distance=3,
@@ -4084,6 +4232,7 @@ class _NodeNSPPKPredictor(_EntityNSPPKPredictor):
         use_simplex_features=False,
         simplex_feature_order=2,
         parameters=None,
+        k="auto",
     ):
         self.estimator = estimator
         self.estimator_params = estimator_params
@@ -4102,6 +4251,7 @@ class _NodeNSPPKPredictor(_EntityNSPPKPredictor):
         self.use_simplex_features = use_simplex_features
         self.simplex_feature_order = _resolve_simplex_feature_order(simplex_feature_order, None)
         self.parameters = parameters
+        self.k = k
 
     def _make_encoder(self):
         return NodeNSPPK(
@@ -4162,7 +4312,7 @@ class _EdgeNSPPKPredictor(_EntityNSPPKPredictor):
 
     def __init__(
         self,
-        estimator="rf",
+        estimator="knn",
         estimator_params=None,
         radius=1,
         distance=3,
@@ -4178,6 +4328,7 @@ class _EdgeNSPPKPredictor(_EntityNSPPKPredictor):
         use_simplex_features=False,
         simplex_feature_order=2,
         parameters=None,
+        k="auto",
     ):
         self.estimator = estimator
         self.estimator_params = estimator_params
@@ -4195,6 +4346,7 @@ class _EdgeNSPPKPredictor(_EntityNSPPKPredictor):
         self.use_simplex_features = use_simplex_features
         self.simplex_feature_order = _resolve_simplex_feature_order(simplex_feature_order, None)
         self.parameters = parameters
+        self.k = k
 
     def _make_encoder(self):
         return EdgeNSPPK(

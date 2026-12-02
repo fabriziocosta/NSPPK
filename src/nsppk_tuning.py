@@ -424,7 +424,11 @@ def tune_entity_predictor(
             model = candidate._make_estimator()
             train_matrices = candidate._features_per_graph(encoder, tuning_graphs, tuning_selectors)
             train_features = candidate._stack_entity_features(train_matrices)
-            model.fit(candidate._prepare_estimator_features(train_features), tuning_targets)
+            candidate._fit_estimator(
+                model,
+                candidate._prepare_estimator_features(train_features),
+                tuning_targets,
+            )
             valid_features = candidate._prepare_estimator_features(valid_features)
             fold_scores.append(float(scorer(model, valid_features, validation_targets)))
         else:
@@ -432,7 +436,7 @@ def tune_entity_predictor(
                 model = candidate._make_estimator()
                 train_features = candidate._prepare_estimator_features(features[train_indices])
                 valid_features = candidate._prepare_estimator_features(features[valid_indices])
-                model.fit(train_features, targets[train_indices])
+                candidate._fit_estimator(model, train_features, targets[train_indices])
                 fold_scores.append(
                     float(scorer(model, valid_features, targets[valid_indices]))
                 )
@@ -777,7 +781,7 @@ def tune_predictor(
                 model = candidate._make_estimator()
                 train_features = candidate._prepare_estimator_features(features[train_indices])
                 valid_features = candidate._prepare_estimator_features(features[valid_indices])
-                model.fit(train_features, y[train_indices])
+                candidate._fit_estimator(model, train_features, y[train_indices])
                 fold_scores.append(
                     float(scorer(model, valid_features, y[valid_indices]))
                 )

@@ -78,8 +78,8 @@ These supervised estimators accept graph lists directly and combine NSPPK vector
 from nsppk import NSPPKClassifier, NSPPKRegressor
 
 classifier = NSPPKClassifier(
-    estimator="linear",
-    estimator_params={"max_iter": 5, "penalty": "l2", "alpha": 1e-4},
+    estimator="knn",
+    k="auto",
     nbits=14,
 )
 classifier.fit(train_graphs, y_train)
@@ -94,10 +94,19 @@ regressor.fit(train_graphs, y_train)
 predictions = regressor.predict(test_graphs)
 ```
 
-Both wrapper classes default to `estimator="linear"`. For classification,
-that selects a speed-first, one-pass `SGDClassifier(loss="log_loss")`; for
-regression it selects `Ridge`. The classifier shortcut disables regularization
-and the intercept to minimize fit time, so predictive performance may be lower.
+Both wrapper classes default to `estimator="knn"` and `k="auto"`. During
+`fit`, they hold out 20% of the training rows, query the ordered neighbors once
+up to `k=30`, and score every prefix from 30 down to 1. Classification selects
+the k with the highest validation accuracy; regression uses validation R².
+The chosen k is then refit on all training rows. Candidate k values are capped
+to the inner training size. Neighbor queries use `n_jobs=-1`, and scikit-learn
+selects the search algorithm automatically; sparse NSPPK features use its
+sparse brute-force path. Set `k` to a positive integer to skip selection.
+For backward compatibility, `estimator_params={"n_neighbors": ...}` also
+fixes k when `k="auto"`. The fitted choice is exposed as `selected_k_`, with
+validation scores in `k_validation_scores_`.
+Use `estimator="linear"` for one-pass `SGDClassifier(loss="log_loss")` in
+classification or `Ridge` in regression.
 Pass `estimator="rf"` to select scikit-learn's `RandomForestClassifier` or
 `RandomForestRegressor`; both forest shortcuts set `random_state=0` by default.
 Pass `estimator="rf_cuda"` to select the matching cuML CUDA random forest.
@@ -107,7 +116,7 @@ shortcut is selected. cuML forests require dense inputs, so sparse NSPPK
 features are converted automatically; this can substantially increase memory
 use. The CUDA forest shortcut does not support incremental fitting.
 For incremental regression, use `estimator="sgd"` to select an
-`SGDRegressor`; the existing Ridge `"linear"` default is unchanged.
+`SGDRegressor`.
 Use `estimator_params` to override shortcut parameters, or pass a scikit-learn
 estimator instance directly:
 
@@ -128,8 +137,8 @@ subsequent batches keep that preprocessing fixed. The wrappers also provide
 `partial_fit_from(uri, type, ..., label_extractor=..., batch_size=...)` to
 stream labeled graph batches from supported sources. These methods are only
 available for estimators that implement `partial_fit`; for example, the
-default classifier and the regression `"sgd"` option support it, while Ridge
-and random-forest shortcuts do not.
+classification `"linear"` shortcut and regression `"sgd"` option support it,
+while KNN, Ridge, and random-forest shortcuts do not.
 `partial_fit_from` also accepts `batch_callback`; after each update it calls
 `batch_callback(estimator, X_batch, y_batch, n_samples_seen)`, which is useful
 for checkpoint metrics and progress reporting.
@@ -166,9 +175,11 @@ methods accept `verbose=True` to show progress bars during feature transforms;
 
 `NodeNSPPKClassifier`, `NodeNSPPKRegressor`, `EdgeNSPPKClassifier`, and
 `EdgeNSPPKRegressor` pair the node or edge transformer with a predictor. All
-four default to `estimator="rf"`; pass `estimator="rf_cuda"` to select cuML's
-CUDA forest, or use `estimator_params` to configure the selected forest. Node
-targets follow
+four default to `estimator="knn"` with `k="auto"` and parallel queries. They
+use the same 20% validation selection as graph-level wrappers. Pass
+`estimator="rf"` or `estimator="rf_cuda"` to
+select a CPU or cuML CUDA forest; use `estimator_params` to configure the
+selected estimator. Node targets follow
 `NodeNSPPK.transform` row order (`graph.nodes()` order); edge targets label
 every row produced by `EdgeNSPPK.transform` in that transform's order.
 

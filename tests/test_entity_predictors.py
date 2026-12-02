@@ -3,8 +3,8 @@ import unittest
 import networkx as nx
 import numpy as np
 from sklearn.base import clone, is_classifier, is_regressor
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import SGDClassifier, SGDRegressor
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 
 from nsppk import (
     EdgeNSPPKClassifier,
@@ -27,16 +27,19 @@ class EntityPredictorTests(unittest.TestCase):
         self.node_counts = [graph.number_of_nodes() for graph in self.graphs]
         self.edge_counts = [graph.number_of_edges() for graph in self.graphs]
 
-    def test_classifier_regressor_types_clone_and_random_forest_defaults(self):
+    def test_classifier_regressor_types_clone_and_knn_defaults(self):
         wrappers = (
-            (NodeNSPPKClassifier, True, False, RandomForestClassifier),
-            (EdgeNSPPKClassifier, True, False, RandomForestClassifier),
-            (NodeNSPPKRegressor, False, True, RandomForestRegressor),
-            (EdgeNSPPKRegressor, False, True, RandomForestRegressor),
+            (NodeNSPPKClassifier, True, False, KNeighborsClassifier),
+            (EdgeNSPPKClassifier, True, False, KNeighborsClassifier),
+            (NodeNSPPKRegressor, False, True, KNeighborsRegressor),
+            (EdgeNSPPKRegressor, False, True, KNeighborsRegressor),
         )
         for wrapper, classifier, regressor, estimator_type in wrappers:
             model = wrapper(nbits=4, parallel=False)
-            self.assertIsInstance(model._make_estimator(), estimator_type)
+            estimator = model._make_estimator()
+            self.assertIsInstance(estimator, estimator_type)
+            self.assertEqual(estimator.n_neighbors, 30)
+            self.assertEqual(estimator.n_jobs, -1)
             self.assertEqual(is_classifier(model), classifier)
             self.assertEqual(is_regressor(model), regressor)
             self.assertEqual(type(clone(model)), wrapper)

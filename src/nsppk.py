@@ -49,7 +49,7 @@ from hash import (
 )
 from graph_io import ensure_graph_labels
 
-__version__ = "3.7.0"
+__version__ = "3.7.1"
 _PROGRESS_BATCH_SIZE = 64
 
 _make_rng = _graph_io._make_rng
@@ -2759,7 +2759,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
 
     def __init__(
         self,
-        estimator="knn",
+        estimator="rf",
         estimator_params=None,
         radius=1,
         distance=3,
@@ -3338,9 +3338,9 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
 class NSPPKClassifier(ClassifierMixin, _NSPPKPredictor):
     """Classify graph inputs using NSPPK features and a scikit-learn estimator.
 
-    ``estimator`` defaults to ``"knn"``, a parallel scikit-learn
-    ``KNeighborsClassifier`` whose ``k`` is selected by validation from 30 down
-    to 1. Use an integer ``k`` to set it directly. Use ``"linear"`` for a
+    ``estimator`` defaults to ``"rf"``. Use ``"knn"`` for a parallel
+    scikit-learn ``KNeighborsClassifier`` whose ``k`` is selected by validation
+    from 30 down to 1. Use an integer ``k`` to set it directly. Use ``"linear"`` for a
     speed-first, one-pass ``SGDClassifier`` with logistic loss, or ``"rf"`` for a
     ``RandomForestClassifier`` or pass a scikit-learn classifier instance.
     Pass estimator constructor overrides with ``estimator_params``.
@@ -3352,8 +3352,9 @@ class NSPPKClassifier(ClassifierMixin, _NSPPKPredictor):
 class NSPPKRegressor(RegressorMixin, _NSPPKPredictor):
     """Regress graph targets using NSPPK features and a scikit-learn estimator.
 
-    ``estimator`` defaults to ``"knn"`` (``KNeighborsRegressor`` with ``k``
-    selected by validation from 30 down to 1); it may also be ``"linear"`` (Ridge), ``"rf"``
+    ``estimator`` defaults to ``"rf"``. It may also be ``"knn"``
+    (``KNeighborsRegressor`` with ``k`` selected by validation from 30 down to 1),
+    ``"linear"`` (Ridge),
     (RandomForestRegressor), ``"sgd"`` (SGDRegressor), or a scikit-learn
     regressor instance. Ridge and random forests do not support
     ``partial_fit``; SGDRegressor and compatible custom estimators do. Pass
@@ -4215,7 +4216,7 @@ class _NodeNSPPKPredictor(_EntityNSPPKPredictor):
 
     def __init__(
         self,
-        estimator="knn",
+        estimator="rf",
         estimator_params=None,
         radius=1,
         distance=3,
@@ -4312,7 +4313,7 @@ class _EdgeNSPPKPredictor(_EntityNSPPKPredictor):
 
     def __init__(
         self,
-        estimator="knn",
+        estimator="rf",
         estimator_params=None,
         radius=1,
         distance=3,

@@ -3,6 +3,7 @@ import unittest
 import networkx as nx
 import numpy as np
 from sklearn.linear_model import SGDClassifier, SGDRegressor
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 
 from nsppk import NSPPKClassifier, NSPPKRegressor
@@ -19,14 +20,14 @@ def _graph(target, offset=0.0):
 
 
 class PredictorPartialFitTests(unittest.TestCase):
-    def test_knn_defaults_and_small_training_sets(self):
+    def test_random_forest_defaults_and_knn_small_training_sets(self):
         classifier = NSPPKClassifier(nbits=5, parallel=False)
         classifier_model = classifier._make_estimator()
-        self.assertIsInstance(classifier_model, KNeighborsClassifier)
-        self.assertEqual(classifier_model.n_neighbors, 30)
-        self.assertEqual(classifier_model.n_jobs, -1)
+        self.assertIsInstance(classifier_model, RandomForestClassifier)
 
         regressor = NSPPKRegressor(nbits=5, parallel=False)
+        self.assertIsInstance(regressor._make_estimator(), RandomForestRegressor)
+        regressor = NSPPKRegressor(estimator="knn", nbits=5, parallel=False)
         regressor.fit([_graph(0), _graph(1, 1.0), _graph(2, 2.0)], [0.0, 1.0, 2.0])
         self.assertIsInstance(regressor.estimator_, KNeighborsRegressor)
         self.assertEqual(regressor.k, "auto")

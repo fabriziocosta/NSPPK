@@ -3,6 +3,7 @@ import unittest
 import networkx as nx
 import numpy as np
 from sklearn.base import clone, is_classifier, is_regressor
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import SGDClassifier, SGDRegressor
 from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 
@@ -27,22 +28,25 @@ class EntityPredictorTests(unittest.TestCase):
         self.node_counts = [graph.number_of_nodes() for graph in self.graphs]
         self.edge_counts = [graph.number_of_edges() for graph in self.graphs]
 
-    def test_classifier_regressor_types_clone_and_knn_defaults(self):
+    def test_classifier_regressor_types_clone_and_random_forest_defaults(self):
         wrappers = (
-            (NodeNSPPKClassifier, True, False, KNeighborsClassifier),
-            (EdgeNSPPKClassifier, True, False, KNeighborsClassifier),
-            (NodeNSPPKRegressor, False, True, KNeighborsRegressor),
-            (EdgeNSPPKRegressor, False, True, KNeighborsRegressor),
+            (NodeNSPPKClassifier, True, False, RandomForestClassifier),
+            (EdgeNSPPKClassifier, True, False, RandomForestClassifier),
+            (NodeNSPPKRegressor, False, True, RandomForestRegressor),
+            (EdgeNSPPKRegressor, False, True, RandomForestRegressor),
         )
         for wrapper, classifier, regressor, estimator_type in wrappers:
             model = wrapper(nbits=4, parallel=False)
             estimator = model._make_estimator()
             self.assertIsInstance(estimator, estimator_type)
-            self.assertEqual(estimator.n_neighbors, 30)
-            self.assertEqual(estimator.n_jobs, -1)
             self.assertEqual(is_classifier(model), classifier)
             self.assertEqual(is_regressor(model), regressor)
             self.assertEqual(type(clone(model)), wrapper)
+
+        knn = NodeNSPPKClassifier(estimator="knn")._make_estimator()
+        self.assertIsInstance(knn, KNeighborsClassifier)
+        self.assertEqual(knn.n_neighbors, 30)
+        self.assertEqual(knn.n_jobs, -1)
 
     def test_node_classifier_accepts_flat_and_per_graph_targets(self):
         flat_y = np.arange(sum(self.node_counts)) % 2

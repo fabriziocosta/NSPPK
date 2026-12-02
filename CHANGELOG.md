@@ -1,5 +1,9 @@
 # Changelog
 
+## [3.7.1] - 2026-12-02
+
+- Set Random Forest as the default estimator for graph-, node-, and edge-level classifiers and regressors. KNN remains available with validation-selected `k`.
+
 ## [3.7.0] - 2026-12-02
 
 - Added automatic KNN neighbor-count selection to graph-, node-, and edge-level predictors. The default `k="auto"` evaluates k=30 down to 1 using one ordered-neighbor query on a 20% validation split, then refits the selected model on all training rows.

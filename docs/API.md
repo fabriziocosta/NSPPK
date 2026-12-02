@@ -78,8 +78,6 @@ These supervised estimators accept graph lists directly and combine NSPPK vector
 from nsppk import NSPPKClassifier, NSPPKRegressor
 
 classifier = NSPPKClassifier(
-    estimator="knn",
-    k="auto",
     nbits=14,
 )
 classifier.fit(train_graphs, y_train)
@@ -94,21 +92,22 @@ regressor.fit(train_graphs, y_train)
 predictions = regressor.predict(test_graphs)
 ```
 
-Both wrapper classes default to `estimator="knn"` and `k="auto"`. During
-`fit`, they hold out 20% of the training rows, query the ordered neighbors once
-up to `k=30`, and score every prefix from 30 down to 1. Classification selects
-the k with the highest validation accuracy; regression uses validation R².
-The chosen k is then refit on all training rows. Candidate k values are capped
-to the inner training size. Neighbor queries use `n_jobs=-1`, and scikit-learn
-selects the search algorithm automatically; sparse NSPPK features use its
-sparse brute-force path. Set `k` to a positive integer to skip selection.
-For backward compatibility, `estimator_params={"n_neighbors": ...}` also
-fixes k when `k="auto"`. The fitted choice is exposed as `selected_k_`, with
-validation scores in `k_validation_scores_`.
+Both wrapper classes default to `estimator="rf"`, selecting
+scikit-learn's `RandomForestClassifier` or `RandomForestRegressor`; both forest
+shortcuts set `random_state=0` by default. To use KNN, pass
+`estimator="knn"`. Its default `k="auto"` holds out 20% of the training rows,
+queries the ordered neighbors once up to `k=30`, and scores every prefix from
+30 down to 1. Classification selects the k with the highest validation
+accuracy; regression uses validation R². The chosen k is then refit on all
+training rows. Candidate k values are capped to the inner training size.
+Neighbor queries use `n_jobs=-1`, and scikit-learn selects the search algorithm
+automatically; sparse NSPPK features use its sparse brute-force path. Set `k`
+to a positive integer to skip selection. For backward compatibility,
+`estimator_params={"n_neighbors": ...}` also fixes k when `k="auto"`. The
+fitted choice is exposed as `selected_k_`, with validation scores in
+`k_validation_scores_`.
 Use `estimator="linear"` for one-pass `SGDClassifier(loss="log_loss")` in
 classification or `Ridge` in regression.
-Pass `estimator="rf"` to select scikit-learn's `RandomForestClassifier` or
-`RandomForestRegressor`; both forest shortcuts set `random_state=0` by default.
 Pass `estimator="rf_cuda"` to select the matching cuML CUDA random forest.
 Install either `cuml-cu12` or `cuml-cu13` from NVIDIA's Python package index,
 matching the installed CUDA toolkit. cuML is optional and loaded only when this
@@ -175,11 +174,10 @@ methods accept `verbose=True` to show progress bars during feature transforms;
 
 `NodeNSPPKClassifier`, `NodeNSPPKRegressor`, `EdgeNSPPKClassifier`, and
 `EdgeNSPPKRegressor` pair the node or edge transformer with a predictor. All
-four default to `estimator="knn"` with `k="auto"` and parallel queries. They
-use the same 20% validation selection as graph-level wrappers. Pass
-`estimator="rf"` or `estimator="rf_cuda"` to
-select a CPU or cuML CUDA forest; use `estimator_params` to configure the
-selected estimator. Node targets follow
+four default to `estimator="rf"`. Pass `estimator="knn"` to use KNN with the
+same 20% validation selection as graph-level wrappers, or pass
+`estimator="rf_cuda"` to select cuML's CUDA forest. Use `estimator_params` to
+configure the selected estimator. Node targets follow
 `NodeNSPPK.transform` row order (`graph.nodes()` order); edge targets label
 every row produced by `EdgeNSPPK.transform` in that transform's order.
 

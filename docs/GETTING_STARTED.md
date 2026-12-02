@@ -114,13 +114,14 @@ classifier.fit(train_graphs, train_targets)
 predictions = classifier.predict(test_graphs)
 ```
 
-The default is KNN with `k="auto"`. During fitting, the estimator holds out
-20% of the training rows, gets the ordered neighbors once, and checks each k
-from 30 down to 1 against validation accuracy. It then refits with the selected
-k on all training rows. Neighbor queries use all available CPU cores, and
-scikit-learn selects the search algorithm automatically. Set `k` to a positive
-integer to choose a fixed neighborhood size, or choose another estimator. See
-the [API reference](API.md) for classifier and regressor options.
+The default classifier is Random Forest. To use KNN instead, set
+`estimator="knn"`; its default `k="auto"` holds out 20% of the training rows,
+queries the ordered neighbors once, and checks k values from 30 down to 1
+against validation accuracy. It then refits with the selected k on all training
+rows. Neighbor queries use all available CPU cores, and scikit-learn selects
+the search algorithm automatically. Set `k` to a positive integer to choose a
+fixed neighborhood size. See the [API reference](API.md) for classifier and
+regressor options.
 
 For incremental learning, choose an estimator that supports `partial_fit`.
 The `"linear"` classifier uses one-pass SGD with logistic loss. Supply the
@@ -135,8 +136,8 @@ classifier.partial_fit(next_graphs, next_targets)
 
 To stream directly from a supported graph source, use
 `classifier.partial_fit_from(..., label_extractor=..., classes=...)`. The
-regressor can use `estimator="sgd"` for incremental updates. The default KNN
-classifier and regressor do not support `partial_fit`.
+regressor can use `estimator="sgd"` for incremental updates. The default
+Random Forest and the KNN shortcut do not support `partial_fit`.
 
 To use cuML's CUDA random forest with any of the graph-, node-, or edge-level
 predictor wrappers, install the cuML package matching your CUDA major version

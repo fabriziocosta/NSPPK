@@ -424,14 +424,17 @@ def tune_entity_predictor(
             model = candidate._make_estimator()
             train_matrices = candidate._features_per_graph(encoder, tuning_graphs, tuning_selectors)
             train_features = candidate._stack_entity_features(train_matrices)
-            model.fit(train_features, tuning_targets)
+            model.fit(candidate._prepare_estimator_features(train_features), tuning_targets)
+            valid_features = candidate._prepare_estimator_features(valid_features)
             fold_scores.append(float(scorer(model, valid_features, validation_targets)))
         else:
             for train_indices, valid_indices in folds:
                 model = candidate._make_estimator()
-                model.fit(features[train_indices], targets[train_indices])
+                train_features = candidate._prepare_estimator_features(features[train_indices])
+                valid_features = candidate._prepare_estimator_features(features[valid_indices])
+                model.fit(train_features, targets[train_indices])
                 fold_scores.append(
-                    float(scorer(model, features[valid_indices], targets[valid_indices]))
+                    float(scorer(model, valid_features, targets[valid_indices]))
                 )
         score = float(np.mean(fold_scores))
         scores.append(score)
@@ -772,9 +775,11 @@ def tune_predictor(
             features = encoder.transform(graphs)
             for train_indices, valid_indices in folds:
                 model = candidate._make_estimator()
-                model.fit(features[train_indices], y[train_indices])
+                train_features = candidate._prepare_estimator_features(features[train_indices])
+                valid_features = candidate._prepare_estimator_features(features[valid_indices])
+                model.fit(train_features, y[train_indices])
                 fold_scores.append(
-                    float(scorer(model, features[valid_indices], y[valid_indices]))
+                    float(scorer(model, valid_features, y[valid_indices]))
                 )
         else:
             for train_indices, valid_indices in folds:

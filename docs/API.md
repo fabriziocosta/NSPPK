@@ -98,8 +98,14 @@ Both wrapper classes default to `estimator="linear"`. For classification,
 that selects a speed-first, one-pass `SGDClassifier(loss="log_loss")`; for
 regression it selects `Ridge`. The classifier shortcut disables regularization
 and the intercept to minimize fit time, so predictive performance may be lower.
-Pass `estimator="rf"` to select `RandomForestClassifier` or
+Pass `estimator="rf"` to select scikit-learn's `RandomForestClassifier` or
 `RandomForestRegressor`; both forest shortcuts set `random_state=0` by default.
+Pass `estimator="rf_cuda"` to select the matching cuML CUDA random forest.
+Install either `cuml-cu12` or `cuml-cu13` from NVIDIA's Python package index,
+matching the installed CUDA toolkit. cuML is optional and loaded only when this
+shortcut is selected. cuML forests require dense inputs, so sparse NSPPK
+features are converted automatically; this can substantially increase memory
+use. The CUDA forest shortcut does not support incremental fitting.
 For incremental regression, use `estimator="sgd"` to select an
 `SGDRegressor`; the existing Ridge `"linear"` default is unchanged.
 Use `estimator_params` to override shortcut parameters, or pass a scikit-learn
@@ -159,9 +165,10 @@ methods accept `verbose=True` to show progress bars during feature transforms;
 ### Node- and edge-level prediction wrappers
 
 `NodeNSPPKClassifier`, `NodeNSPPKRegressor`, `EdgeNSPPKClassifier`, and
-`EdgeNSPPKRegressor` pair the node or edge transformer with a scikit-learn
-predictor. All four default to `estimator="rf"`; pass `estimator_params` to
-configure it or provide a compatible estimator instance. Node targets follow
+`EdgeNSPPKRegressor` pair the node or edge transformer with a predictor. All
+four default to `estimator="rf"`; pass `estimator="rf_cuda"` to select cuML's
+CUDA forest, or use `estimator_params` to configure the selected forest. Node
+targets follow
 `NodeNSPPK.transform` row order (`graph.nodes()` order); edge targets label
 every row produced by `EdgeNSPPK.transform` in that transform's order.
 

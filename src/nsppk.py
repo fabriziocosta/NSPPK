@@ -48,7 +48,7 @@ from hash import (
 )
 from graph_io import ensure_graph_labels
 
-__version__ = "3.5.0"
+__version__ = "3.6.0"
 _PROGRESS_BATCH_SIZE = 64
 
 _make_rng = _graph_io._make_rng
@@ -85,6 +85,71 @@ def _transform_graphs_with_progress(encoder, graphs, progress=None):
             format="csr",
         )
     return np.vstack([np.asarray(matrix) for matrix in matrices])
+
+
+def _load_cuml_random_forest(task):
+    """Load the optional cuML forest for a predictor task."""
+    try:
+        from cuml.ensemble import RandomForestClassifier as CumlRandomForestClassifier
+        from cuml.ensemble import RandomForestRegressor as CumlRandomForestRegressor
+    except (ImportError, OSError) as exc:
+        raise ImportError(
+            "estimator='rf_cuda' requires RAPIDS cuML and a compatible NVIDIA CUDA "
+            "installation. Install one matching package, for example "
+            "`python -m pip install cuml-cu12 --extra-index-url=https://pypi.nvidia.com` "
+            "or `python -m pip install cuml-cu13 --extra-index-url=https://pypi.nvidia.com`. "
+            "See https://docs.rapids.ai/install/ for supported drivers and platforms."
+        ) from exc
+
+    estimator_class = (
+        CumlRandomForestClassifier if task == "classifier" else CumlRandomForestRegressor
+    )
+    model = estimator_class(random_state=0, output_type="numpy")
+    return _CumlClassifierAdapter(model) if task == "classifier" else model
+
+
+class _CumlClassifierAdapter(ClassifierMixin, BaseEstimator):
+    """Preserve arbitrary sklearn-style class labels with cuML's integer targets."""
+
+    def __init__(self, model):
+        self.model = model
+
+    def get_params(self, deep=True):
+        params = {"model": self.model}
+        if deep and hasattr(self.model, "get_params"):
+            params.update(
+                {f"model__{name}": value for name, value in self.model.get_params().items()}
+            )
+        return params
+
+    def set_params(self, **params):
+        model_params = {}
+        for name, value in params.items():
+            if name == "model":
+                self.model = value
+            elif name.startswith("model__"):
+                model_params[name[len("model__"):]] = value
+            else:
+                model_params[name] = value
+        if model_params:
+            self.model.set_params(**model_params)
+        return self
+
+    def fit(self, X, y, **fit_params):
+        from sklearn.preprocessing import LabelEncoder
+
+        self.label_encoder_ = LabelEncoder().fit(y)
+        encoded_targets = self.label_encoder_.transform(y).astype(np.int32, copy=False)
+        self.model.fit(X, encoded_targets, **fit_params)
+        self.classes_ = self.label_encoder_.classes_
+        return self
+
+    def predict(self, X):
+        encoded_predictions = np.asarray(self.model.predict(X), dtype=np.int64)
+        return self.label_encoder_.inverse_transform(encoded_predictions)
+
+    def predict_proba(self, X):
+        return self.model.predict_proba(X)
 
 
 def _resolve_alias(primary_name, primary_value, alias_name, alias_value, default_value):
@@ -2676,6 +2741,21 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
 
     _task = None
 
+    def _uses_cuda_forest(self):
+        return isinstance(self.estimator, str) and self.estimator.strip().lower() == "rf_cuda"
+
+    def _prepare_estimator_features(self, features):
+        """Make NSPPK features acceptable to cuML's dense random forests."""
+        if not self._uses_cuda_forest():
+            return features
+        if sp.sparse.issparse(features):
+            features = features.toarray()
+        else:
+            features = np.asarray(features)
+        if features.dtype not in (np.dtype(np.float32), np.dtype(np.float64)):
+            features = features.astype(np.float32)
+        return np.ascontiguousarray(features)
+
     def __init__(
         self,
         estimator="linear",
@@ -2752,11 +2832,13 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
                     if self._task == "classifier"
                     else RandomForestRegressor(random_state=0)
                 )
+            elif shortcut == "rf_cuda":
+                model = _load_cuml_random_forest(self._task)
             elif shortcut == "sgd" and self._task == "regressor":
                 model = SGDRegressor(random_state=0)
             else:
                 raise ValueError(
-                    "estimator must be 'linear', 'rf', 'sgd' for regression, or a "
+                    "estimator must be 'linear', 'rf', 'rf_cuda', 'sgd' for regression, or a "
                     "scikit-learn estimator; "
                     f"got {estimator!r}."
                 )
@@ -2783,7 +2865,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
         ):
             raise TypeError("estimator must implement scikit-learn fit() and predict().")
 
-        correct_type = (
+        correct_type = self._uses_cuda_forest() or (
             is_classifier(model)
             if self._task == "classifier"
             else is_regressor(model)
@@ -2795,6 +2877,8 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
 
     def _supports_partial_fit(self):
         """Whether the configured predictor has a scikit-learn partial_fit method."""
+        if self._uses_cuda_forest():
+            return False
         try:
             model = self._make_estimator()
         except (TypeError, ValueError):
@@ -2843,7 +2927,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
                 progress.update(1)
             features = _transform_graphs_with_progress(encoder, graphs, progress)
             model = self._make_estimator()
-            model.fit(features, y, **fit_params)
+            model.fit(self._prepare_estimator_features(features), y, **fit_params)
             if progress is not None:
                 progress.update(1)
 
@@ -2993,9 +3077,14 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
             features = encoder.transform(graphs)
 
         if self._task == "classifier" and classes is not None:
-            model.partial_fit(features, y, classes=classes, **fit_params)
+            model.partial_fit(
+                self._prepare_estimator_features(features),
+                y,
+                classes=classes,
+                **fit_params,
+            )
         else:
-            model.partial_fit(features, y, **fit_params)
+            model.partial_fit(self._prepare_estimator_features(features), y, **fit_params)
 
         if first_update:
             self.encoder_ = encoder
@@ -3080,7 +3169,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
             verbose, total=len(graphs) + 1, description="Predicting NSPPK targets"
         ) as progress:
             features = _transform_graphs_with_progress(self.encoder_, graphs, progress)
-            predictions = self.estimator_.predict(features)
+            predictions = self.estimator_.predict(self._prepare_estimator_features(features))
             if progress is not None:
                 progress.update(1)
         return predictions
@@ -3094,7 +3183,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
             verbose, total=len(graphs) + 1, description="Predicting NSPPK probabilities"
         ) as progress:
             features = _transform_graphs_with_progress(self.encoder_, graphs, progress)
-            predictions = self.estimator_.predict_proba(features)
+            predictions = self.estimator_.predict_proba(self._prepare_estimator_features(features))
             if progress is not None:
                 progress.update(1)
         return predictions
@@ -3108,7 +3197,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
             verbose, total=len(graphs) + 1, description="Scoring NSPPK inputs"
         ) as progress:
             features = _transform_graphs_with_progress(self.encoder_, graphs, progress)
-            scores = self.estimator_.decision_function(features)
+            scores = self.estimator_.decision_function(self._prepare_estimator_features(features))
             if progress is not None:
                 progress.update(1)
         return scores
@@ -3568,6 +3657,12 @@ class _EntityNSPPKPredictor(BaseEstimator):
     def _supports_partial_fit(self):
         return _NSPPKPredictor._supports_partial_fit(self)
 
+    def _uses_cuda_forest(self):
+        return _NSPPKPredictor._uses_cuda_forest(self)
+
+    def _prepare_estimator_features(self, features):
+        return _NSPPKPredictor._prepare_estimator_features(self, features)
+
     def _make_encoder(self):
         raise NotImplementedError
 
@@ -3721,7 +3816,7 @@ class _EntityNSPPKPredictor(BaseEstimator):
                 raise ValueError(f"X contains no {self._entity_name} feature rows.")
             self._validate_targets(targets)
             model = self._make_estimator()
-            model.fit(features, targets, **fit_params)
+            model.fit(self._prepare_estimator_features(features), targets, **fit_params)
             if progress is not None:
                 progress.update(1)
         self.encoder_ = encoder
@@ -3762,7 +3857,7 @@ class _EntityNSPPKPredictor(BaseEstimator):
             if features.shape[0] == 0:
                 values = np.asarray([], dtype=getattr(self, "classes_", np.asarray([])).dtype)
             else:
-                values = self.estimator_.predict(features)
+                values = self.estimator_.predict(self._prepare_estimator_features(features))
             if progress is not None:
                 progress.update(1)
         return self._format_predictions(values, counts)
@@ -3778,7 +3873,7 @@ class _EntityNSPPKPredictor(BaseEstimator):
                 graphs, entity_indices, progress
             )
             values = (
-                self.estimator_.predict_proba(features)
+                self.estimator_.predict_proba(self._prepare_estimator_features(features))
                 if features.shape[0]
                 else np.empty((0, len(self.classes_)), dtype=float)
             )
@@ -3797,7 +3892,7 @@ class _EntityNSPPKPredictor(BaseEstimator):
                 graphs, entity_indices, progress
             )
             values = (
-                self.estimator_.decision_function(features)
+                self.estimator_.decision_function(self._prepare_estimator_features(features))
                 if features.shape[0]
                 else np.empty((0,), dtype=float)
             )
@@ -3810,7 +3905,7 @@ class _EntityNSPPKPredictor(BaseEstimator):
 
         features, counts = self._transform_fitted(X, entity_indices)
         targets, _ = self._normalize_targets(y, counts)
-        predictions = self.estimator_.predict(features)
+        predictions = self.estimator_.predict(self._prepare_estimator_features(features))
         if self._task == "classifier":
             return accuracy_score(targets, predictions)
         return r2_score(targets, predictions)

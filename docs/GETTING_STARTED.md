@@ -135,6 +135,29 @@ To stream directly from a supported graph source, use
 regressor can use `estimator="sgd"` for incremental updates; its default
 `estimator="linear"` remains Ridge and does not support `partial_fit`.
 
+To use cuML's CUDA random forest with any of the graph-, node-, or edge-level
+predictor wrappers, install the cuML package matching your CUDA major version
+and select `estimator="rf_cuda"`:
+
+```bash
+# Choose one package to match the installed CUDA toolkit.
+python -m pip install cuml-cu12 --extra-index-url=https://pypi.nvidia.com
+# Or: python -m pip install cuml-cu13 --extra-index-url=https://pypi.nvidia.com
+```
+
+```python
+classifier = NSPPKClassifier(estimator="rf_cuda", nbits=8, parallel=False)
+classifier.fit(train_graphs, train_targets)
+predictions = classifier.predict(test_graphs)
+```
+
+The same `estimator="rf_cuda"` option is available on `NSPPKRegressor`,
+`NodeNSPPKClassifier`, `NodeNSPPKRegressor`, `EdgeNSPPKClassifier`, and
+`EdgeNSPPKRegressor`. CUDA forests require dense inputs, so NSPPK converts its
+default sparse features for this estimator; this can use substantially more
+memory. See the [RAPIDS installation guide](https://docs.rapids.ai/install/)
+for driver and platform requirements.
+
 ## Where to go next
 
 - [API and representation reference](API.md): parameters, graph requirements,

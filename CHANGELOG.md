@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.6.0] - 2026-12-02
+
+- Added the optional `estimator="rf_cuda"` shortcut for cuML random forests across graph-, node-, and edge-level classifiers and regressors, including tuning support, automatic dense feature conversion, and preservation of non-numeric class labels.
+- Documented CUDA 12 and CUDA 13 cuML installation and usage.
+- Added an optional CUDA Random Forest run to the classifier benchmark notebook when cuML and a visible CUDA GPU are available.
+
 ## [3.5.0] - 2026-11-27
 
 - Added Bayesian optimization for graph-level classifier and regressor wrappers to tune NSPPK encoder parameters with cross-validation, callbacks, and trial history.

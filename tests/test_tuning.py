@@ -28,7 +28,7 @@ def _graphs_and_targets(n=12):
 
 
 class NSPPKTuningTests(unittest.TestCase):
-    def test_classifier_tune_runs_search_and_refits_best_configuration(self):
+    def test_classifier_tune_runs_fixed_lhs_and_bo_budget_then_refits(self):
         graphs, labels, _ = _graphs_and_targets()
         model = NSPPKClassifier(
             estimator=LogisticRegression(solver="liblinear", max_iter=100),
@@ -42,20 +42,25 @@ class NSPPKTuningTests(unittest.TestCase):
             labels,
             search_space={"radius": [0, 1], "use_simplex_features": [False, True]},
             cv=2,
-            n_samples=2,
+            n_samples=6,
             n_initial_points=2,
             random_state=7,
             trial_callback=callbacks.append,
+            refit=True,
         )
 
-        self.assertEqual(len(result.x_iters), 2)
-        self.assertEqual(len(callbacks), 2)
+        self.assertEqual(len(result.x_iters), 6)
+        self.assertEqual(len(callbacks), 6)
         self.assertEqual(result.best_params, model.best_params_)
         self.assertAlmostEqual(result.best_score, float(np.max(result.cv_scores)))
-        self.assertEqual(result.cv_scores.shape, (2,))
+        self.assertEqual(result.cv_scores.shape, (6,))
+        self.assertEqual(result.n_fixed_trials, 4)
+        self.assertEqual(result.n_lhs_trials, 2)
+        self.assertEqual(result.n_additional_trials, 0)
+        self.assertEqual(list(result.trial_types).count("fixed"), 4)
         np.testing.assert_equal(model.predict(graphs[:3]).shape, (3,))
 
-    def test_regressor_tune_defaults_to_r2_and_refits(self):
+    def test_regressor_tune_defaults_to_r2_and_refits_on_request(self):
         graphs, _, targets = _graphs_and_targets()
         model = NSPPKRegressor(
             estimator="linear",
@@ -68,9 +73,10 @@ class NSPPKTuningTests(unittest.TestCase):
             targets,
             search_space={"connector": (0, 1)},
             cv=2,
-            n_samples=2,
+            n_samples=6,
             n_initial_points=2,
             random_state=5,
+            refit=True,
         )
 
         self.assertEqual(result.scoring, "r2")
@@ -98,13 +104,15 @@ class NSPPKTuningTests(unittest.TestCase):
             n_additional_trials=1,
             random_state=11,
             verbose=True,
+            refit=True,
         )
         self.assertTrue(result.validation_data_used)
         self.assertEqual(result.scoring, "accuracy")
-        self.assertEqual(len(result.x_iters), 3)
+        self.assertEqual(len(result.x_iters), 7)
         self.assertEqual(result.n_lhs_trials, 2)
         self.assertEqual(result.n_additional_trials, 1)
-        self.assertEqual(result.n_total_trials, 3)
+        self.assertEqual(result.n_fixed_trials, 4)
+        self.assertEqual(result.n_total_trials, 7)
         self.assertEqual(
             model.predict(validation_graphs, verbose=True).shape,
             validation_labels.shape,
@@ -122,7 +130,7 @@ class NSPPKTuningTests(unittest.TestCase):
             graphs,
             labels,
             cv=2,
-            n_samples=1,
+            n_samples=5,
             n_initial_points=1,
             random_state=3,
         )
@@ -140,9 +148,9 @@ class NSPPKTuningTests(unittest.TestCase):
         ):
             with self.subTest(search_space=search_space):
                 with self.assertRaisesRegex(ValueError, message):
-                    model.tune(graphs, labels, search_space=search_space, cv=2, n_samples=1)
+                    model.tune(graphs, labels, search_space=search_space, cv=2, n_samples=4)
         with self.assertRaisesRegex(ValueError, "at least 2"):
-            model.tune(graphs, labels, cv=1, n_samples=1)
+            model.tune(graphs, labels, cv=1, n_samples=4)
 
     def test_missing_scikit_optimize_has_install_instructions(self):
         graphs, labels, _ = _graphs_and_targets()

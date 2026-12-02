@@ -97,11 +97,14 @@ class EntityPredictorTests(unittest.TestCase):
             n_additional_trials=1,
             random_state=3,
             verbose=True,
+            refit=True,
         )
         self.assertTrue(result.validation_data_used)
-        self.assertEqual(len(result.x_iters), 2)
+        self.assertEqual(len(result.x_iters), 6)
         self.assertEqual(result.n_lhs_trials, 1)
         self.assertEqual(result.n_additional_trials, 1)
+        self.assertEqual(result.n_fixed_trials, 4)
+        self.assertEqual(result.n_total_trials, 6)
         self.assertEqual(result.scoring, "average_precision")
         self.assertEqual(
             model.predict([graph], entity_indices=[valid_indices], verbose=True).shape,
@@ -164,9 +167,10 @@ class EntityPredictorTests(unittest.TestCase):
             labels,
             search_space={"radius": [0, 1]},
             cv=2,
-            n_samples=2,
+            n_samples=6,
             n_initial_points=2,
             random_state=3,
+            refit=True,
         )
         self.assertEqual(result.task, "classifier")
         self.assertEqual(result.scoring, "average_precision")

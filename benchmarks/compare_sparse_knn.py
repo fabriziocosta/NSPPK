@@ -1,4 +1,4 @@
-"""Compare sparse exact and approximate KNN with identical metric and voting."""
+"""Compare sparse exact and approximate KNN retrieval with identical metrics."""
 
 import argparse
 import json
@@ -19,6 +19,8 @@ def main():
     parser.add_argument("--k", type=int, default=10)
     parser.add_argument("--metric", choices=["cosine", "euclidean"], default="cosine")
     parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--index-neighbors", type=int, default=30)
+    parser.add_argument("--epsilon", type=float, default=0.1)
     args = parser.parse_args()
     rng = np.random.default_rng(0)
     X = (load_npz(args.features).tocsr() if args.features else
@@ -33,7 +35,9 @@ def main():
     params = dict(n_neighbors=args.k, metric=args.metric, n_jobs=args.jobs)
     for name, model in (
         ("exact", KNeighborsClassifier(**params)),
-        ("approximate", _ApproxKNeighborsClassifier(**params)),
+        ("approximate", _ApproxKNeighborsClassifier(
+            **params, index_neighbors=args.index_neighbors, epsilon=args.epsilon,
+        )),
     ):
         start = perf_counter()
         model.fit(train, y)

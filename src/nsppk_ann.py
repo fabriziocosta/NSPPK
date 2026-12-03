@@ -84,8 +84,15 @@ class _ApproxKNeighborsClassifier(ClassifierMixin, BaseEstimator):
         if issparse(X) != self._sparse:
             raise ValueError("Fit and query features must both be sparse or both dense.")
         indices, distances = self.index_.query(X, k=k, epsilon=self.epsilon)
-        # A disconnected approximate index can return missing candidates.
-        invalid = np.any((indices < 0) | ~np.isfinite(distances), axis=1)
+        # A disconnected index can return placeholders, even as finite
+        # distances with duplicated IDs in some PyNNDescent versions.
+        ordered_ids = np.sort(indices, axis=1)
+        invalid = (
+            np.any((indices < 0) | (indices >= len(self._codes)) |
+                   ~np.isfinite(distances) | (distances < 0), axis=1)
+            | np.any(ordered_ids[:, 1:] == ordered_ids[:, :-1], axis=1)
+            | np.any(distances[:, 1:] < distances[:, :-1], axis=1)
+        )
         if np.any(invalid):
             distances[invalid], indices[invalid] = self.exact_.kneighbors(X[invalid], k)
         return (distances, indices) if return_distance else indices

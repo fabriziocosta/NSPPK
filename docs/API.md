@@ -106,6 +106,29 @@ to a positive integer to skip selection. For backward compatibility,
 `estimator_params={"n_neighbors": ...}` also fixes k when `k="auto"`. The
 fitted choice is exposed as `selected_k_`, with validation scores in
 `k_validation_scores_`.
+For approximate classification, install `pip install 'nsppk[ann]'` and
+use `estimator="ann"` on a graph, node, or edge classifier. This uses a
+PyNNDescent index over the input feature space and works directly on sparse
+CSR features when `dense=False`. The default metric is Euclidean, as for exact
+KNN. To use cosine similarity and distance-weighted voting instead:
+
+```python
+classifier = NSPPKClassifier(
+    estimator="ann",
+    k="auto",
+    estimator_params={"metric": "cosine", "weights": "distance"},
+)
+```
+
+`index_neighbors` (default 30) controls how many neighbours the index stores
+per point and `epsilon` (default 0.1) controls query effort. With `k="auto"`,
+the validation split and the final training set get separate indices.
+Tiny training sets and queries with missing index results fall back to exact
+search. Index construction has an upfront cost and approximate retrieval can
+change the predictions. Use `estimator="knn"` for exact results and compare
+both backends with the same metric, voting rule and fixed `k` when evaluating
+search speed and neighbour recall.
+
 Use `estimator="linear"` for one-pass `SGDClassifier(loss="log_loss")` in
 classification or `Ridge` in regression.
 Pass `estimator="rf_cuda"` to select the matching cuML CUDA random forest.

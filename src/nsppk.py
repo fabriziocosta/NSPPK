@@ -29,6 +29,7 @@ from sklearn.model_selection import train_test_split
 import multiprocessing_on_dill as mp
 
 import graph_io as _graph_io
+from nsppk_ann import _ApproxKNeighborsClassifier
 from hash import (
     _hash,
     _node_hash_directed,
@@ -2835,6 +2836,8 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
                     if self._task == "classifier"
                     else KNeighborsRegressor(n_neighbors=30, n_jobs=-1)
                 )
+            elif shortcut == "ann" and self._task == "classifier":
+                model = _ApproxKNeighborsClassifier()
             elif shortcut == "rf":
                 model = (
                     RandomForestClassifier(random_state=0)
@@ -2847,7 +2850,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
                 model = SGDRegressor(random_state=0)
             else:
                 raise ValueError(
-                    "estimator must be 'knn', 'linear', 'rf', 'rf_cuda', 'sgd' for regression, or a "
+                    "estimator must be 'knn', 'ann' for classification, 'linear', 'rf', 'rf_cuda', 'sgd' for regression, or a "
                     "scikit-learn estimator; "
                     f"got {estimator!r}."
                 )
@@ -2886,7 +2889,7 @@ class _NSPPKPredictor(_SimplexFeatureOrderAliasMixin, BaseEstimator):
 
     def _fit_estimator(self, model, features, targets, **fit_params):
         """Select KNN's neighbor count on a held-out training subset and refit."""
-        if not isinstance(model, (KNeighborsClassifier, KNeighborsRegressor)):
+        if not isinstance(model, (KNeighborsClassifier, KNeighborsRegressor, _ApproxKNeighborsClassifier)):
             model.fit(features, targets, **fit_params)
             return model
 
